@@ -27,11 +27,11 @@ services:
   # ==========================================================================
   
   redis:
-    image: redis:7-alpine
+    image: redis:8.2-alpine
     container_name: vulnot-redis
     ports:
-      - "6399:6379"
-    command: redis-server --requirepass ${REDIS_PASSWORD:-vulnot-redis-pass}
+      - "${BIND_ADDR:-127.0.0.1}:6399:6379"
+    command: redis-server --requirepass ${REDIS_PASSWORD:-vulnot-redis-pass} --rename-command EVAL "" --rename-command EVALSHA "" --rename-command FUNCTION ""
     networks:
       - vulnot-backend
     healthcheck:
@@ -45,7 +45,7 @@ services:
     image: influxdb:2.7
     container_name: vulnot-influxdb
     ports:
-      - "8086:8086"
+      - "${BIND_ADDR:-127.0.0.1}:8086:8086"
     environment:
       - DOCKER_INFLUXDB_INIT_MODE=setup
       - DOCKER_INFLUXDB_INIT_USERNAME=vulnot
@@ -87,7 +87,7 @@ services:
       - REDIS_HOST=redis
       - MODBUS_PORT=502
     ports:
-      - "10502:502"
+      - "${BIND_ADDR:-127.0.0.1}:10502:502"
     depends_on:
       - redis
       - process-engine
@@ -108,7 +108,7 @@ services:
       - REDIS_HOST=redis
       - DNP3_PORT=20000
     ports:
-      - "20000:20000"
+      - "${BIND_ADDR:-127.0.0.1}:20000:20000"
     depends_on:
       - redis
     networks:
@@ -128,7 +128,7 @@ services:
       - REDIS_HOST=redis
       - S7_PORT=102
     ports:
-      - "10102:102"
+      - "${BIND_ADDR:-127.0.0.1}:10102:102"
     depends_on:
       - redis
     networks:
@@ -148,7 +148,7 @@ services:
       - REDIS_HOST=redis
       - OPCUA_PORT=4840
     ports:
-      - "4840:4840"
+      - "${BIND_ADDR:-127.0.0.1}:4840:4840"
     depends_on:
       - redis
     networks:
@@ -168,7 +168,7 @@ services:
       - REDIS_HOST=redis
       - BACNET_PORT=47808
     ports:
-      - "47808:47808/udp"
+      - "${BIND_ADDR:-127.0.0.1}:47808:47808/udp"
     depends_on:
       - redis
     networks:
@@ -188,7 +188,7 @@ services:
       - REDIS_HOST=redis
       - ENIP_PORT=44818
     ports:
-      - "44818:44818"
+      - "${BIND_ADDR:-127.0.0.1}:44818:44818"
     depends_on:
       - redis
     networks:
@@ -208,7 +208,7 @@ services:
       - REDIS_HOST=redis
       - MQTT_PORT=1883
     ports:
-      - "1883:1883"
+      - "${BIND_ADDR:-127.0.0.1}:1883:1883"
     depends_on:
       - redis
     networks:
@@ -228,7 +228,7 @@ services:
       - REDIS_HOST=redis
       - PROFINET_PORT=34964
     ports:
-      - "34964:34964"
+      - "${BIND_ADDR:-127.0.0.1}:34964:34964"
     depends_on:
       - redis
     networks:
@@ -247,7 +247,7 @@ services:
     environment:
       - REDIS_HOST=redis
     ports:
-      - "8553:8080"
+      - "${BIND_ADDR:-127.0.0.1}:8553:8080"
     depends_on:
       - redis
     networks:
@@ -267,7 +267,7 @@ services:
       - REDIS_HOST=redis
       - COPILOT_PORT=8090
     ports:
-      - "8090:8090"
+      - "${BIND_ADDR:-127.0.0.1}:8090:8090"
     depends_on:
       - redis
     networks:
@@ -283,7 +283,7 @@ services:
       - REDIS_HOST=redis
       - PDM_PORT=8091
     ports:
-      - "8091:8091"
+      - "${BIND_ADDR:-127.0.0.1}:8091:8091"
     depends_on:
       - redis
     networks:
@@ -299,7 +299,7 @@ services:
       - REDIS_HOST=redis
       - RL_SOAR_PORT=8092
     ports:
-      - "8092:8092"
+      - "${BIND_ADDR:-127.0.0.1}:8092:8092"
     depends_on:
       - redis
     networks:
@@ -319,7 +319,7 @@ services:
       - REDIS_HOST=redis
       - HEATING_PORT=5020
     ports:
-      - "5020:5020"
+      - "${BIND_ADDR:-127.0.0.1}:5020:5020"
     depends_on:
       - redis
     networks:
@@ -339,7 +339,7 @@ services:
       - REDIS_HOST=redis
       - DER_PORT=8093
     ports:
-      - "8093:8093"
+      - "${BIND_ADDR:-127.0.0.1}:8093:8093"
     depends_on:
       - redis
     networks:
@@ -359,7 +359,7 @@ services:
       - REDIS_HOST=redis
       - CRYO_PORT=5021
     ports:
-      - "5021:5021"
+      - "${BIND_ADDR:-127.0.0.1}:5021:5021"
     depends_on:
       - redis
     networks:
@@ -464,7 +464,7 @@ services:
     build: ../../apps/api
     container_name: vulnot-api
     ports:
-      - "9000:8000"
+      - "${BIND_ADDR:-127.0.0.1}:9000:8000"
     environment:
       - REDIS_HOST=redis
       - INFLUXDB_URL=http://influxdb:8086
@@ -482,7 +482,7 @@ services:
         - NEXT_PUBLIC_WS_URL=ws://localhost:9000
     container_name: vulnot-dashboard
     ports:
-      - "8080:3000"
+      - "${BIND_ADDR:-127.0.0.1}:8080:3000"
     environment:
       - NEXT_PUBLIC_API_URL=http://localhost:9000
       - NEXT_PUBLIC_WS_URL=ws://localhost:9000
@@ -493,13 +493,13 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:10.0.0
+    image: grafana/grafana:12.3.1
     container_name: vulnot-grafana
     ports:
-      - "8081:3000"
+      - "${BIND_ADDR:-127.0.0.1}:8081:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-vulnot}
-      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ENABLED=${GRAFANA_ANONYMOUS_ENABLED:-false}
     volumes:
       - grafana-data:/var/lib/grafana
     networks:

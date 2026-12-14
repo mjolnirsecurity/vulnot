@@ -12,7 +12,7 @@ services:
       dockerfile: Dockerfile
     container_name: vulnot-frontend
     ports:
-      - "3000:3000"
+      - "${BIND_ADDR:-127.0.0.1}:3000:3000"
     environment:
       - NEXT_PUBLIC_WS_URL=ws://localhost:8000/ws
       - NEXT_PUBLIC_API_URL=http://localhost:8000/api
@@ -34,7 +34,7 @@ services:
       dockerfile: Dockerfile
     container_name: vulnot-backend
     ports:
-      - "8000:8000"
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
     environment:
       - REDIS_URL=redis://:${REDIS_PASSWORD:-vulnot-redis-pass}@redis:6379
       - INFLUXDB_URL=http://influxdb:8086
@@ -64,8 +64,8 @@ services:
       dockerfile: Dockerfile.modbus
     container_name: vulnot-modbus
     ports:
-      - "502:502"      # Modbus TCP
-      - "5020:5020"    # Secondary Modbus port
+      - "${BIND_ADDR:-127.0.0.1}:502:502"      # Modbus TCP
+      - "${BIND_ADDR:-127.0.0.1}:5020:5020"    # Secondary Modbus port
     environment:
       - REDIS_URL=redis://:${REDIS_PASSWORD:-vulnot-redis-pass}@redis:6379
       - MODBUS_PORT=502
@@ -108,16 +108,16 @@ services:
   # Redis - Real-time message broker
   # ===========================================
   redis:
-    image: redis:7-alpine
+    image: redis:8.2-alpine
     container_name: vulnot-redis
     ports:
-      - "6379:6379"
+      - "${BIND_ADDR:-127.0.0.1}:6379:6379"
     volumes:
       - redis-data:/data
     networks:
       - vulnot-network
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-vulnot-redis-pass}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-vulnot-redis-pass} --rename-command EVAL "" --rename-command EVALSHA "" --rename-command FUNCTION ""
 
   # ===========================================
   # InfluxDB - Time-series historian
@@ -126,7 +126,7 @@ services:
     image: influxdb:2.7
     container_name: vulnot-influxdb
     ports:
-      - "8086:8086"
+      - "${BIND_ADDR:-127.0.0.1}:8086:8086"
     environment:
       - DOCKER_INFLUXDB_INIT_MODE=setup
       - DOCKER_INFLUXDB_INIT_USERNAME=admin
@@ -144,10 +144,10 @@ services:
   # Grafana - Advanced analytics (optional)
   # ===========================================
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:12.3.1
     container_name: vulnot-grafana
     ports:
-      - "3001:3000"
+      - "${BIND_ADDR:-127.0.0.1}:3001:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-vulnot}

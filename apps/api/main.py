@@ -6,16 +6,33 @@ FastAPI backend with WebSocket support for real-time dashboard updates
 import asyncio
 import json
 import os
+import re
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 import redis.asyncio as redis
 from influxdb_client import InfluxDBClient
 from pydantic import BaseModel
+
+_FLUX_IDENT_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,128}$")
+_FLUX_TIME_RE = re.compile(r"^(?:-\d{1,6}[smhdw]|now\(\)|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)$")
+
+
+def _validate_flux_ident(value: str, field_name: str) -> str:
+    if not _FLUX_IDENT_RE.fullmatch(value):
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name} format")
+    return value
+
+
+def _validate_flux_time(value: str, field_name: str) -> str:
+    if not _FLUX_TIME_RE.fullmatch(value):
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name} time format")
+    return value
 
 
 # =============================================================================
@@ -198,12 +215,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Attach standard HTTP security headers to all API responses."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
+    allow_origins=[o.strip() for o in CORS_ORIGINS if o.strip()],
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -233,9 +263,20 @@ async def root():
 # WEBSOCKET ENDPOINTS
 # =============================================================================
 
+def _validate_ws_origin(websocket: WebSocket) -> bool:
+    """Validate WebSocket Origin header against CORS_ORIGINS allowlist."""
+    origin = websocket.headers.get("origin")
+    if origin is None:
+        return True  # Allow non-browser CLI clients
+    return origin in [o.strip() for o in CORS_ORIGINS if o.strip()]
+
+
 @app.websocket("/ws/process")
 async def websocket_process(websocket: WebSocket):
     """WebSocket endpoint for real-time process data"""
+    if not _validate_ws_origin(websocket):
+        await websocket.close(code=4003, reason="Origin not allowed")
+        return
     await manager.connect(websocket)
     
     try:
@@ -351,17 +392,23 @@ async def get_trend_data(
     stop: str = Query("now()", description="Stop time"),
 ):
     """Get historical trend data from InfluxDB"""
+    safe_measurement = _validate_flux_ident(measurement, "measurement")
+    safe_start = _validate_flux_time(start, "start")
+    safe_stop = _validate_flux_time(stop, "stop")
+
     query_api = influx_client.query_api()
     
-    # Build Flux query
+    # Build validated Flux query
     tag_filter = ""
     if tag_key and tag_value:
-        tag_filter = f'|> filter(fn: (r) => r["{tag_key}"] == "{tag_value}")'
+        safe_tag_key = _validate_flux_ident(tag_key, "tag_key")
+        safe_tag_value = _validate_flux_ident(tag_value, "tag_value")
+        tag_filter = f'|> filter(fn: (r) => r["{safe_tag_key}"] == "{safe_tag_value}")'
     
     query = f'''
     from(bucket: "{INFLUXDB_BUCKET}")
-        |> range(start: {start}, stop: {stop})
-        |> filter(fn: (r) => r["_measurement"] == "{measurement}")
+        |> range(start: {safe_start}, stop: {safe_stop})
+        |> filter(fn: (r) => r["_measurement"] == "{safe_measurement}")
         {tag_filter}
         |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)
         |> yield(name: "mean")
@@ -385,13 +432,15 @@ async def get_trend_data(
         
         return {"data": results, "count": len(results)}
         
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Query error: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Historical trend query failed")
 
 
 @app.get("/api/history/summary")
 async def get_process_summary(
-    hours: int = Query(24, description="Hours of data to summarize"),
+    hours: int = Query(24, ge=1, le=720, description="Hours of data to summarize"),
 ):
     """Get process summary statistics"""
     query_api = influx_client.query_api()
@@ -418,8 +467,8 @@ async def get_process_summary(
         
         return {"summary": summary, "period_hours": hours}
         
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Query error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="Process summary query failed")
 
 
 # =============================================================================

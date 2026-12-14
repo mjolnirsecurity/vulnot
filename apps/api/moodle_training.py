@@ -4,13 +4,43 @@ FastAPI Router for VULNOT Training Module & Moodle LMS Integration (https://port
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
+
+ALLOWED_MOODLE_HOSTS = {
+    h.strip().lower()
+    for h in os.getenv("ALLOWED_MOODLE_HOSTS", "portal.mjolnir.training").split(",")
+    if h.strip()
+}
+
+
+def _validate_portal_url(portal_url: Optional[str]) -> str:
+    """Prevent SSRF by restricting Moodle portal_url to trusted HTTPS hosts."""
+    if not portal_url:
+        return DEFAULT_MOODLE_URL
+    parsed = urlparse(portal_url.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="portal_url must be a valid HTTPS URL")
+    host = parsed.hostname.lower()
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise HTTPException(status_code=400, detail="portal_url cannot target private or internal IP addresses")
+    except ValueError:
+        pass
+    if host not in ALLOWED_MOODLE_HOSTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Untrusted Moodle portal host '{host}'. Allowed hosts: {', '.join(sorted(ALLOWED_MOODLE_HOSTS))}",
+        )
+    return f"https://{host}" + (f":{parsed.port}" if parsed.port else "") + parsed.path.rstrip("/")
 
 # Ensure repository root is importable when running locally
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -90,9 +120,9 @@ async def moodle_login_credentials(req: MoodleCredentialsLoginRequest) -> Dict[s
     Authenticate with https://portal.mjolnir.training/login/token.php using Moodle credentials.
     """
     mgr = get_training_manager()
-    if req.portal_url:
-        mgr.client.base_url = req.portal_url.rstrip("/")
-        mgr.state["portal_url"] = mgr.client.base_url
+    safe_portal_url = _validate_portal_url(req.portal_url)
+    mgr.client.base_url = safe_portal_url
+    mgr.state["portal_url"] = safe_portal_url
 
     result = await mgr.login_with_credentials(
         username=req.username,
@@ -111,9 +141,10 @@ async def moodle_connect_token(req: MoodleTokenConnectRequest) -> Dict[str, Any]
     Connect to https://portal.mjolnir.training/webservice/rest/server.php using a Moodle Web Service token.
     """
     mgr = get_training_manager()
+    safe_portal_url = _validate_portal_url(req.portal_url)
     result = await mgr.connect_with_token(
         wstoken=req.wstoken,
-        portal_url=req.portal_url,
+        portal_url=safe_portal_url,
         allow_lab_fallback=req.allow_lab_fallback,
     )
     if not result.get("success"):
